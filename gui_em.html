@@ -1,0 +1,917 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Gửi em</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@400;600&family=VT323&display=swap" rel="stylesheet">
+  <style>
+    * { box-sizing: border-box; user-select: none; }
+
+    body {
+      margin: 0;
+      padding: 0;
+      background: #03050a;
+      color: #f8fafc;
+      font-family: 'Pixelify Sans', 'VT323', monospace;
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+    }
+
+    .stage-wrapper {
+      position: relative;
+      width: min(100vw, calc(100vh * 16 / 9));
+      height: min(100vh, calc(100vw * 9 / 16));
+      background: #050811;
+      overflow: hidden;
+      box-shadow: 0 0 80px rgba(0, 0, 0, 0.95);
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    .vignette {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      background: radial-gradient(circle at 50% 45%, transparent 58%, rgba(2, 4, 10, 0.48) 100%);
+      z-index: 3;
+    }
+
+    .top-bar {
+      position: absolute;
+      top: 2.8%;
+      left: 2.5%;
+      right: 2.5%;
+      z-index: 4;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      pointer-events: none;
+    }
+
+    .pill {
+      background: rgba(8, 12, 24, 0.64);
+      border: 2px solid rgba(203, 213, 225, 0.45);
+      padding: 5px 14px;
+      font-size: clamp(12px, 1.2vw, 17px);
+      letter-spacing: 0.5px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      color: #f1f5f9;
+      backdrop-filter: blur(2px);
+    }
+
+    .status-dot {
+      width: 7px;
+      height: 7px;
+      background: #34d399;
+      box-shadow: 0 0 6px #34d399;
+    }
+
+    .dialogue-wrap {
+      position: absolute;
+      bottom: 2.4%;
+      left: 8.5%;
+      right: 8.5%;
+      z-index: 5;
+    }
+
+    .dialogue-box {
+      position: relative;
+      background: rgba(10, 14, 26, 0.85);
+      color: #f8fafc;
+      border: 2px solid rgba(203, 213, 225, 0.68);
+      outline: 3px solid rgba(5, 7, 14, 0.9);
+      padding: 15px 24px 25px;
+      min-height: clamp(76px, 14vh, 114px);
+      box-shadow: 0 12px 35px rgba(0, 0, 0, 0.72);
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      backdrop-filter: blur(4px);
+    }
+
+    .speaker-tag {
+      position: absolute;
+      top: -14px;
+      left: 18px;
+      background: #38bdf8;
+      color: #050811;
+      border: 2px solid #050811;
+      padding: 1px 13px;
+      font-size: clamp(12px, 1.15vw, 16px);
+      font-weight: 600;
+    }
+
+    .dialogue-text {
+      font-size: clamp(15px, 1.5vw, 22px);
+      line-height: 1.45;
+      color: #f8fafc;
+      word-break: break-word;
+    }
+
+    .page-counter {
+      position: absolute;
+      left: 24px;
+      bottom: 6px;
+      font-size: clamp(10px, 0.95vw, 13px);
+      color: #94a3b8;
+    }
+
+    .next-indicator {
+      position: absolute;
+      right: 24px;
+      bottom: 6px;
+      font-size: clamp(10px, 0.95vw, 13px);
+      color: #7dd3fc;
+      animation: blink 1.4s infinite;
+    }
+
+    @keyframes blink {
+      0%, 100% { opacity: 0.9; }
+      50% { opacity: 0.35; }
+    }
+  </style>
+</head>
+<body>
+
+  <div class="stage-wrapper" id="stage">
+    <canvas id="mainCanvas" width="1920" height="1080"></canvas>
+    <div class="vignette"></div>
+
+    <div class="top-bar">
+      <div class="pill"><span class="status-dot"></span>Gửi em</div>
+      <div class="pill" id="timeLabel">Phố đêm</div>
+    </div>
+
+    <div class="dialogue-wrap">
+      <div class="dialogue-box">
+        <div class="speaker-tag">Anh</div>
+        <div class="dialogue-text" id="dialogueText"></div>
+        <div class="page-counter" id="pageCounter">1 / 10</div>
+        <div class="next-indicator" id="nextIndicator">Click hoặc bấm Space để tiếp tục ▼</div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById('mainCanvas');
+    const ctx = canvas.getContext('2d');
+
+    const SCALE = 3;
+    const W = 640;
+    const H = 360;
+    const GROUND_Y = 242;
+
+    const HD_W = W * SCALE;
+    const HD_H = H * SCALE;
+    const HD_GROUND_Y = GROUND_Y * SCALE;
+
+    const sceneCanvas = document.createElement('canvas');
+    sceneCanvas.width = W;
+    sceneCanvas.height = GROUND_Y;
+    const sctx = sceneCanvas.getContext('2d');
+    sctx.imageSmoothingEnabled = false;
+
+    const boyImg = new Image();
+    const girlImg = new Image();
+    let boyReady = false, girlReady = false;
+    boyImg.onload = () => { boyReady = true; };
+    girlImg.onload = () => { girlReady = true; };
+    boyImg.src = 'nam.png';
+    girlImg.src = 'nu.png';
+
+    const BOY_CROPS = [
+      { x1: 0.02,  x2: 0.275, y1: 0.14, y2: 0.88 },
+      { x1: 0.275, x2: 0.475, y1: 0.14, y2: 0.88 },
+      { x1: 0.49,  x2: 0.755, y1: 0.14, y2: 0.88 },
+      { x1: 0.76,  x2: 0.96,  y1: 0.14, y2: 0.88 }
+    ];
+    const GIRL_CROPS = [
+      { x1: 0.20, x2: 0.48, y1: 0.05, y2: 0.97 },
+      { x1: 0.53, x2: 0.81, y1: 0.05, y2: 0.97 }
+    ];
+
+    const story = [
+      { phase: 'city',     dawn: 0,    timeText: "Phố đêm",
+        text: "Để nói thì cảm nhận của anh về em có rất nhiều..." },
+      { phase: 'city',     dawn: 0,    timeText: "Phố đêm",
+        text: "Những gì anh cảm nhận trong những ngày qua là sự dễ thương và thoải mái khi nhắn tin và trò chuyện với em." },
+      { phase: 'city',     dawn: 0,    timeText: "Phố đêm",
+        text: "Khác với những người khác, khi trò chuyện với em anh không phải gồng mình để tỏ ra thú vị. Những câu chuyện đến rất tự nhiên như thể nó nên là như vậy." },
+      { phase: 'city',     dawn: 0,    timeText: "Phố đêm",
+        text: "Từ mà anh nghĩ về em nhiều nhất là từ 'dễ thương'." },
+      { phase: 'city',     dawn: 0,    timeText: "Phố đêm",
+        text: "Từ cách em nhắn tin, chia sẻ về định hướng tương lai, anh lại thấy một mặt của một cô gái rất cầu tiến, cũng có suy nghĩ thấu đáo về lựa chọn của bản thân mình." },
+      { phase: 'city',     dawn: 0.05, timeText: "Đêm muộn", bubble: "think",
+        text: "Dường như mỗi ngày trong một khoảng thời gian anh sẽ nghĩ tới em đang làm gì..." },
+      { phase: 'pre_exit', dawn: 0.18, timeText: "Quán quen", bubble: "boba",
+        text: "\"Hôm nay mình vừa thử được một món nước mới ổn nè, mua thử cho em uống cùng mới được.\"" },
+      { phase: 'exit',     dawn: 0.60, timeText: "Rạng đông",
+        text: "Anh còn thấy em là một người rất ổn định. Kiểu anh không biết cảm giác ấy đến từ đâu, nhưng mà anh thấy sự nhất quán trong cách mà em thể hiện cảm xúc, cách mà em từ từ tìm hiểu về anh." },
+      { phase: 'beach',    dawn: 0.92, timeText: "Bình minh biển",
+        text: "Những câu hỏi mà hôm nay em đặt cho anh cũng làm anh rất vui. Em cũng muốn biết về anh, anh đang tìm kiếm điều gì và em cũng muốn biết em trong cảm nhận của anh như thế nào." },
+      { phase: 'final',    dawn: 1.0,  timeText: "Bình minh",
+        text: "Anh hy vọng sau này anh sẽ có nhiều cơ hội để hiểu hơn về em... như những gì mà lần đầu tiên nhắn với em anh đã nói." }
+    ];
+
+    const WALK_SPEED = 1.3; // Nhịp bước đi đều, tự nhiên
+
+    let currentLine = 0;
+    let charIndex = 0;
+    let isTyping = false;
+    let typeTimer = null;
+    let tick = 0;
+
+    let cameraX = 0;
+    let dawnProgress = 0;
+    let boyScreenX = 170;
+    let walkDistance = 0;
+    let girlTurnDelay = 0;
+    let trainX = -320;
+
+    let cityEndX = Infinity;
+    let beachTargetCamX = Infinity;
+    let girlWorldX = Infinity;
+
+    const stars = Array.from({ length: 150 }, () => ({
+      x: Math.floor(Math.random() * W),
+      y: Math.floor(4 + Math.random() * 132),
+      phase: Math.random() * Math.PI * 2,
+      speed: 0.015 + Math.random() * 0.025,
+      bright: Math.random() > 0.82
+    }));
+    let shootingStar = { active: false, x: 0, y: 0, life: 0 };
+
+    const dustMotes = Array.from({ length: 28 }, () => ({
+      x: Math.random() * W,
+      y: 30 + Math.random() * 195,
+      vx: -0.14 - Math.random() * 0.18,
+      vy: -0.04 + Math.random() * 0.08,
+      size: Math.random() > 0.75 ? 2 : 1,
+      phase: Math.random() * Math.PI * 2
+    }));
+
+    const farTowers = [];
+    for (let x = 0; x < 1600; x += 40) {
+      farTowers.push({ x, w: 30 + ((x * 7) % 20), y: 112 + ((x * 13) % 34) });
+    }
+
+    const cityPattern = [
+      { id: 1, x: 0,   w: 150, roof: 124, type: 'scaffold', wall: '#171d2c', neon: '#38bdf8', cat: true },
+      { id: 2, x: 152, w: 162, roof: 132, type: 'cafe',     wall: '#261c22', neon: '#f59e0b', car: 'warm' },
+      { id: 3, x: 316, w: 148, roof: 118, type: 'bright',   wall: '#192234', neon: '#2dd4bf' },
+      { id: 4, x: 466, w: 144, roof: 136, type: 'tailor',   wall: '#211b2a', neon: '#7dd3fc', car: 'dark' },
+      { id: 5, x: 612, w: 140, roof: 128, type: 'apt',      wall: '#161c2a', neon: '#60a5fa', cat: true },
+      { id: 6, x: 754, w: 166, roof: 130, type: 'cafe',     wall: '#271d24', neon: '#fbbf24' }
+    ];
+    const CITY_CYCLE_W = 922;
+
+    function lerp(a, b, t) { return a + (b - a) * t; }
+    function lerpColor(c1, c2, t) {
+      return `rgb(${Math.round(lerp(c1[0], c2[0], t))},${Math.round(lerp(c1[1], c2[1], t))},${Math.round(lerp(c1[2], c2[2], t))})`;
+    }
+
+    function drawSky(c) {
+      const bands = 24;
+      const bh = Math.ceil(196 / bands);
+      for (let i = 0; i < bands; i++) {
+        const f = i / (bands - 1);
+        const night = [5 + f * 13, 9 + f * 20, 22 + f * 34];
+        let dawn;
+        if (f < 0.45) {
+          const sf = f / 0.45;
+          dawn = [26 + sf * 70, 28 + sf * 38, 70 + sf * 34];
+        } else if (f < 0.8) {
+          const sf = (f - 0.45) / 0.35;
+          dawn = [96 + sf * 134, 66 + sf * 68, 104 - sf * 16];
+        } else {
+          const sf = (f - 0.8) / 0.2;
+          dawn = [230 + sf * 20, 134 + sf * 78, 88 + sf * 62];
+        }
+        c.fillStyle = lerpColor(night, dawn, dawnProgress);
+        c.fillRect(0, i * bh, W, bh);
+        if (i < bands - 1) {
+          for (let dx = (i % 2) * 2; dx < W; dx += 4) c.fillRect(dx, (i + 1) * bh, 2, 1);
+        }
+      }
+
+      const starAlpha = Math.max(0, 1 - dawnProgress * 1.35);
+      if (starAlpha > 0.02) {
+        stars.forEach(s => {
+          const tw = 0.4 + 0.6 * Math.sin(tick * s.speed + s.phase);
+          c.fillStyle = `rgba(255, 250, 228, ${(starAlpha * tw).toFixed(2)})`;
+          c.fillRect(s.x, s.y, 1, 1);
+          if (s.bright && tw > 0.78) {
+            c.fillStyle = `rgba(224, 242, 254, ${(starAlpha * tw * 0.6).toFixed(2)})`;
+            c.fillRect(s.x - 1, s.y, 3, 1);
+            c.fillRect(s.x, s.y - 1, 1, 3);
+          }
+        });
+
+        c.save();
+        c.globalAlpha = starAlpha * 0.9;
+        const mx = 525, my = 42;
+        c.fillStyle = '#fef3c7';
+        c.fillRect(mx, my, 8, 2);
+        c.fillRect(mx - 3, my + 2, 6, 2);
+        c.fillRect(mx - 5, my + 4, 4, 4);
+        c.fillRect(mx - 5, my + 8, 3, 5);
+        c.fillRect(mx - 3, my + 13, 5, 2);
+        c.fillRect(mx, my + 15, 8, 2);
+        c.restore();
+
+        if (!shootingStar.active && tick % 280 === 90 && dawnProgress < 0.25) {
+          shootingStar = { active: true, x: 200 + Math.random() * 280, y: 16, life: 28 };
+        }
+        if (shootingStar.active) {
+          c.fillStyle = `rgba(224, 242, 254, ${(shootingStar.life / 28 * 0.85).toFixed(2)})`;
+          c.fillRect(Math.round(shootingStar.x), Math.round(shootingStar.y), 4, 1);
+          c.fillRect(Math.round(shootingStar.x + 4), Math.round(shootingStar.y - 1), 3, 1);
+          shootingStar.x -= 2.8; shootingStar.y += 1.1; shootingStar.life--;
+          if (shootingStar.life <= 0) shootingStar.active = false;
+        }
+      }
+
+      if (dawnProgress > 0.25) {
+        const sf = Math.min(1, (dawnProgress - 0.25) / 0.75);
+        const sunX = 485;
+        const sunY = Math.round(190 - sf * 34);
+
+        c.save();
+        c.globalCompositeOperation = 'lighter';
+        const grad = c.createRadialGradient(sunX, sunY, 6, sunX, sunY, 125);
+        grad.addColorStop(0, `rgba(255, 236, 165, ${(0.48 * sf).toFixed(2)})`);
+        grad.addColorStop(0.45, `rgba(255, 165, 110, ${(0.22 * sf).toFixed(2)})`);
+        grad.addColorStop(1, 'rgba(255, 140, 90, 0)');
+        c.fillStyle = grad;
+        c.fillRect(sunX - 125, sunY - 125, 250, 250);
+
+        c.fillStyle = `rgba(255, 225, 155, ${(0.055 * sf).toFixed(2)})`;
+        for (let r = -3; r <= 3; r++) {
+          c.beginPath();
+          c.moveTo(sunX + r * 8, sunY);
+          c.lineTo(sunX + r * 52 - 40, 200);
+          c.lineTo(sunX + r * 52 - 16, 200);
+          c.closePath();
+          c.fill();
+        }
+        c.restore();
+
+        c.fillStyle = '#fde68a';
+        c.fillRect(sunX - 13, sunY - 13, 26, 26);
+        c.fillRect(sunX - 16, sunY - 9, 32, 18);
+        c.fillRect(sunX - 9, sunY - 16, 18, 32);
+        c.fillStyle = '#fffbeb';
+        c.fillRect(sunX - 7, sunY - 7, 14, 14);
+      }
+
+      if (dawnProgress > 0.14) {
+        const ca = Math.min(0.75, dawnProgress * 0.8);
+        [[60, 48, 84], [240, 34, 98], [410, 56, 72], [530, 38, 64]].forEach(([bx, y, w]) => {
+          const cx = Math.round((bx - cameraX * 0.04 + W * 4) % (W + 110)) - 55;
+          c.fillStyle = `rgba(175, 110, 128, ${(ca * 0.55).toFixed(2)})`;
+          c.fillRect(cx + 8, y + 4, w - 16, 5);
+          c.fillStyle = `rgba(255, 195, 165, ${ca.toFixed(2)})`;
+          c.fillRect(cx + 12, y, w - 24, 5);
+          c.fillStyle = `rgba(255, 236, 210, ${(ca * 0.85).toFixed(2)})`;
+          c.fillRect(cx + 18, y + 1, w - 36, 2);
+        });
+      }
+    }
+
+    function drawParallaxAndTrain(c) {
+      const cityAlpha = (cityEndX === Infinity)
+        ? 1
+        : Math.max(0, Math.min(1, (cityEndX - cameraX) / 380));
+      if (cityAlpha <= 0.02) return;
+
+      c.save();
+      c.globalAlpha = cityAlpha;
+
+      const shift = Math.round(cameraX * 0.22) % 1600;
+      farTowers.forEach(t => {
+        let sx = t.x - shift;
+        if (sx < -60) sx += 1600;
+        if (sx > W + 10) return;
+        c.fillStyle = '#090e1c';
+        c.fillRect(sx, t.y, t.w, 220 - t.y);
+        c.fillStyle = '#253147';
+        for (let row = 0, wy = t.y + 8; wy < 175; row++, wy += 9) {
+          for (let col = 0, lx = 5; lx < t.w - 5; col++, lx += 7) {
+            if ((t.x + col * 5 + row * 7) % 9 === 0) {
+              c.fillRect(sx + lx, wy, 2, 2);
+            }
+          }
+        }
+      });
+
+      const bridgeY = 160;
+      c.fillStyle = '#070b15';
+      c.fillRect(0, bridgeY + 10, W, 5);
+      const pillarOffset = Math.round(cameraX * 0.42) % 80;
+      for (let rx = -pillarOffset; rx < W + 80; rx += 80) {
+        c.fillRect(rx, bridgeY + 15, 5, 70);
+      }
+
+      trainX += 1.25;
+      if (trainX > W + 220) trainX = -320;
+      const tx = Math.round(trainX);
+      for (let car = 0; car < 5; car++) {
+        const cx = tx + car * 50;
+        c.fillStyle = '#0f172a';
+        c.fillRect(cx, bridgeY, 46, 10);
+        c.fillStyle = '#93c5fd';
+        for (let wx = 5; wx < 40; wx += 7) c.fillRect(cx + wx, bridgeY + 3, 4, 3);
+      }
+      c.restore();
+    }
+
+    function drawOcean(c) {
+      if (cityEndX === Infinity) return;
+      const seaStartX = Math.max(0, Math.round(cityEndX - cameraX));
+      if (seaStartX >= W) return;
+
+      const horizonY = 186;
+      const shoreY = GROUND_Y - 14;
+
+      for (let y = horizonY; y < shoreY; y++) {
+        const depth = (y - horizonY) / (shoreY - horizonY);
+        const nightW = [14, 24, 48];
+        const dawnW = [38 + (1 - depth) * 82, 68 + (1 - depth) * 56, 118 + (1 - depth) * 42];
+        c.fillStyle = lerpColor(nightW, dawnW, dawnProgress);
+        c.fillRect(seaStartX, y, W - seaStartX, 1);
+      }
+
+      if (dawnProgress > 0.25) {
+        const sunX = 485;
+        for (let y = horizonY + 2; y < shoreY - 1; y += 2) {
+          const wave = Math.round(Math.sin(tick * 0.04 + y * 0.35) * 5);
+          const rw = Math.max(12, Math.round(42 - (y - horizonY) * 0.55));
+          c.fillStyle = (y % 4 === 0) ? '#fde68a' : '#fdba74';
+          const rx = Math.max(seaStartX, sunX - Math.floor(rw / 2) + wave);
+          c.fillRect(rx, y, rw, 1);
+        }
+      }
+
+      const foam = Math.round(Math.sin(tick * 0.035) * 2);
+      c.fillStyle = 'rgba(255, 255, 255, 0.78)';
+      c.fillRect(seaStartX, shoreY + foam, W - seaStartX, 2);
+      c.fillStyle = 'rgba(186, 230, 253, 0.38)';
+      c.fillRect(seaStartX, shoreY + foam + 2, W - seaStartX, 2);
+
+      if (dawnProgress > 0.5) {
+        c.fillStyle = '#332948';
+        [[410, 82, 0], [450, 68, 1.4], [520, 92, 2.8]].forEach(([gx0, gy, ph]) => {
+          const gx = Math.round(gx0 - ((tick * 0.12) % 180));
+          if (gx > seaStartX) {
+            const fl = Math.sin(tick * 0.08 + ph) > 0 ? -1 : 1;
+            c.fillRect(gx, gy, 3, 1);
+            c.fillRect(gx - 3, gy + fl, 3, 1);
+            c.fillRect(gx + 3, gy + fl, 3, 1);
+          }
+        });
+      }
+
+      c.fillStyle = lerpColor([24, 28, 42], [186, 148, 124], dawnProgress);
+      c.fillRect(seaStartX, shoreY + 3, W - seaStartX, GROUND_Y - (shoreY + 3));
+
+      const railX = Math.round(cityEndX - 10 - cameraX);
+      if (railX > -40 && railX < W + 20) {
+        c.fillStyle = '#475569';
+        c.fillRect(railX, GROUND_Y - 22, 4, 22);
+        c.fillRect(railX + 24, GROUND_Y - 22, 4, 22);
+        c.fillStyle = '#64748b';
+        c.fillRect(railX - 4, GROUND_Y - 18, 36, 3);
+      }
+    }
+
+    function drawCity(c) {
+      const startCycle = Math.max(0, Math.floor((cameraX - 200) / CITY_CYCLE_W));
+      const wireEnd = (cityEndX === Infinity) ? W : Math.min(W, Math.round(cityEndX - cameraX));
+      if (wireEnd > 0) {
+        c.fillStyle = 'rgba(6, 10, 20, 0.72)';
+        for (let wx = 0; wx < wireEnd; wx += 4) {
+          const sag = Math.round(Math.sin((wx + cameraX) * 0.02) * 5);
+          c.fillRect(wx, 142 + sag, 4, 1);
+        }
+      }
+
+      for (let cyc = startCycle; cyc <= startCycle + 2; cyc++) {
+        cityPattern.forEach(b => {
+          const wx = cyc * CITY_CYCLE_W + b.x;
+          if (wx + b.w > cityEndX) return;
+          const sx = Math.round(wx - cameraX);
+          if (sx + b.w < -20 || sx > W + 20) return;
+
+          const topY = b.roof;
+          const height = GROUND_Y - topY;
+
+          c.fillStyle = b.wall;
+          c.fillRect(sx, topY, b.w, height);
+          c.fillStyle = '#080c18';
+          c.fillRect(sx - 1, topY, b.w + 2, 4);
+          c.fillRect(sx + b.w - 3, topY, 3, height);
+
+          for (let row = 0, wy = topY + 12; wy < GROUND_Y - 64; row++, wy += 24) {
+            for (let col = 0, lx = 14; lx < b.w - 22; col++, lx += 28) {
+              const lit = ((b.id * 3 + col * 5 + row * 7) % 4 === 0);
+              const gx = sx + lx;
+              c.fillStyle = '#070a14';
+              c.fillRect(gx - 1, wy - 1, 18, 18);
+              c.fillStyle = lit ? '#d97706' : '#0f172a';
+              c.fillRect(gx, wy, 16, 16);
+              c.fillStyle = '#1e293b';
+              c.fillRect(gx + 7, wy, 2, 16);
+
+              if (b.cat && lit && row === 0) {
+                c.fillStyle = '#070a14';
+                c.fillRect(gx + 4, wy + 10, 4, 6);
+                c.fillRect(gx + 4, wy + 8, 1, 2);
+                c.fillRect(gx + 7, wy + 8, 1, 2);
+              }
+            }
+          }
+
+          const shopY = GROUND_Y - 56;
+          if (b.type === 'bright') {
+            c.fillStyle = '#0b1120';
+            c.fillRect(sx + 8, shopY, b.w - 16, 56);
+            c.fillStyle = '#bae6fd';
+            c.fillRect(sx + 12, shopY + 10, b.w - 24, 46);
+            c.fillStyle = '#38bdf8';
+            c.fillRect(sx + 12, shopY + 10, b.w - 24, 6);
+            c.fillStyle = '#0369a1';
+            c.fillRect(sx + 20, shopY + 24, 16, 32);
+            c.fillRect(sx + b.w - 40, shopY + 22, 18, 34);
+          } else if (b.type === 'cafe') {
+            c.fillStyle = '#3b1504';
+            c.fillRect(sx + 8, shopY + 2, b.w - 16, 54);
+            for (let idx = 0, lx = 8; lx < b.w - 10; idx++, lx += 10) {
+              c.fillStyle = (idx % 2 === 0) ? '#78350f' : '#92400e';
+              c.fillRect(sx + lx, shopY, 8, 8);
+            }
+            c.fillStyle = '#fde68a';
+            c.fillRect(sx + 14, shopY + 12, b.w - 28, 44);
+            c.fillStyle = '#d97706';
+            c.fillRect(sx + 14, shopY + 12, b.w - 28, 5);
+            c.fillStyle = '#78350f';
+            c.fillRect(sx + 24, shopY + 32, 32, 24);
+            c.fillRect(sx + b.w - 44, shopY + 28, 20, 28);
+          } else if (b.type === 'tailor') {
+            c.fillStyle = '#0b1120';
+            c.fillRect(sx + 10, shopY + 6, b.w - 20, 50);
+            c.fillStyle = '#94a3b8';
+            c.fillRect(sx + 18, shopY + 16, b.w - 36, 40);
+            c.fillStyle = '#334155';
+            c.fillRect(sx + b.w / 2 - 1, shopY + 16, 2, 40);
+          } else {
+            c.fillStyle = '#0b1120';
+            c.fillRect(sx + 12, shopY + 8, b.w - 24, 48);
+            c.fillStyle = '#d97706';
+            c.fillRect(sx + 20, shopY + 20, 26, 26);
+          }
+
+          c.fillStyle = '#060913';
+          c.fillRect(sx + 10, shopY - 12, b.w - 22, 9);
+          c.fillStyle = b.neon;
+          c.fillRect(sx + 14, shopY - 9, b.w - 30, 3);
+
+          if (b.type === 'scaffold') {
+            c.fillStyle = '#64748b';
+            c.fillRect(sx + 6, shopY - 16, b.w - 14, 4);
+            for (let px = sx + 12; px < sx + b.w - 10; px += 36) c.fillRect(px, shopY - 12, 3, 68);
+          }
+
+          if (b.car) {
+            const cx = sx + 34, cy = GROUND_Y - 17;
+            c.fillStyle = b.car === 'dark' ? '#070a12' : '#1f1418';
+            c.fillRect(cx, cy + 7, 64, 9);
+            c.fillRect(cx + 12, cy, 34, 8);
+            c.fillStyle = '#1e293b';
+            c.fillRect(cx + 16, cy + 2, 12, 5);
+            c.fillRect(cx + 30, cy + 2, 13, 5);
+            c.fillStyle = '#020617';
+            c.fillRect(cx + 9, cy + 12, 11, 5);
+            c.fillRect(cx + 43, cy + 12, 11, 5);
+            c.fillStyle = '#fde047';
+            c.fillRect(cx + 60, cy + 9, 4, 2);
+            c.fillStyle = '#dc2626';
+            c.fillRect(cx, cy + 9, 3, 2);
+          }
+
+          c.fillStyle = '#334155';
+          c.fillRect(sx, GROUND_Y - 4, b.w + 2, 4);
+
+          if (b.id % 2 === 1) {
+            const lx = sx + 6;
+            c.fillStyle = '#0f172a';
+            c.fillRect(lx, GROUND_Y - 72, 3, 72);
+            c.fillRect(lx, GROUND_Y - 72, 11, 2);
+            c.fillStyle = '#fde68a';
+            c.fillRect(lx + 7, GROUND_Y - 70, 4, 2);
+
+            c.save();
+            c.globalCompositeOperation = 'lighter';
+            const lg = c.createRadialGradient(lx + 9, GROUND_Y - 66, 2, lx + 9, GROUND_Y - 26, 52);
+            lg.addColorStop(0, 'rgba(253, 224, 71, 0.14)');
+            lg.addColorStop(1, 'rgba(253, 224, 71, 0)');
+            c.fillStyle = lg;
+            c.beginPath();
+            c.moveTo(lx + 7, GROUND_Y - 68);
+            c.lineTo(lx - 26, GROUND_Y);
+            c.lineTo(lx + 44, GROUND_Y);
+            c.closePath();
+            c.fill();
+            c.restore();
+          }
+        });
+      }
+    }
+
+    function drawCroppedCharacterHD(img, crop, x, groundY, targetHeight, isReflection = false) {
+      const sx = img.width * crop.x1;
+      const sy = img.height * crop.y1;
+      const sw = img.width * (crop.x2 - crop.x1);
+      const sh = img.height * (crop.y2 - crop.y1);
+      const dw = (sw / sh) * targetHeight;
+
+      ctx.save();
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      if (isReflection) {
+        ctx.globalAlpha = 0.22;
+        ctx.translate(x, groundY);
+        ctx.scale(1, -0.78);
+        ctx.drawImage(img, sx, sy, sw, sh, -dw / 2, -targetHeight, dw, targetHeight);
+      } else {
+        ctx.drawImage(img, sx, sy, sw, sh, x - dw / 2, groundY - targetHeight, dw, targetHeight);
+      }
+      ctx.restore();
+    }
+
+    function drawBubbleHD(x, y, type) {
+      ctx.save();
+      const s = SCALE;
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillRect(x - 12 * s, y - 16 * s, 24 * s, 16 * s);
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(x - 13 * s, y - 16 * s, s, 16 * s);
+      ctx.fillRect(x + 12 * s, y - 16 * s, s, 16 * s);
+      ctx.fillRect(x - 12 * s, y - 17 * s, 24 * s, s);
+      ctx.fillRect(x - 12 * s, y, 24 * s, s);
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillRect(x - 2 * s, y + 2 * s, 3 * s, 3 * s);
+
+      if (type === 'think') {
+        ctx.fillStyle = '#475569';
+        ctx.fillRect(x - 7 * s, y - 9 * s, 3 * s, 3 * s);
+        ctx.fillRect(x - 1 * s, y - 9 * s, 3 * s, 3 * s);
+        ctx.fillRect(x + 5 * s, y - 9 * s, 3 * s, 3 * s);
+      } else if (type === 'boba') {
+        ctx.fillStyle = '#f472b6'; ctx.fillRect(x, y - 15 * s, 2 * s, 4 * s);
+        ctx.fillStyle = '#cbd5e1'; ctx.fillRect(x - 5 * s, y - 12 * s, 10 * s, 2 * s);
+        ctx.fillStyle = '#d97706'; ctx.fillRect(x - 4 * s, y - 10 * s, 8 * s, 8 * s);
+        ctx.fillStyle = '#1c1917';
+        ctx.fillRect(x - 3 * s, y - 5 * s, s, s);
+        ctx.fillRect(x, y - 4 * s, s, s);
+        ctx.fillRect(x + 2 * s, y - 5 * s, s, s);
+      }
+      ctx.restore();
+    }
+
+    function drawWetReflections() {
+      const beachStartHD = (cityEndX === Infinity) ? HD_W : Math.max(0, Math.round((cityEndX - cameraX) * SCALE));
+      if (beachStartHD > 0) {
+        ctx.fillStyle = '#090e1a';
+        ctx.fillRect(0, HD_GROUND_Y, beachStartHD, HD_H - HD_GROUND_Y);
+      }
+      if (beachStartHD < HD_W) {
+        ctx.fillStyle = lerpColor([18, 22, 34], [148, 114, 96], dawnProgress);
+        ctx.fillRect(beachStartHD, HD_GROUND_Y, HD_W - beachStartHD, HD_H - HD_GROUND_Y);
+      }
+
+      ctx.save();
+      ctx.imageSmoothingEnabled = false;
+      const maxReflect = H - GROUND_Y;
+      for (let ry = 0; ry < maxReflect; ry += 2) {
+        const srcY = GROUND_Y - 1 - Math.round(ry * 1.15);
+        if (srcY < 0) break;
+        const ripple = Math.round(Math.sin(tick * 0.02 + ry * 0.12) * 0.8);
+        const alpha = Math.max(0.02, 0.24 - (ry / maxReflect) * 0.21);
+        ctx.globalAlpha = alpha;
+        ctx.drawImage(sceneCanvas, 0, srcY, W, 2, ripple * SCALE, HD_GROUND_Y + ry * SCALE, HD_W, 2 * SCALE);
+      }
+      ctx.restore();
+
+      if (beachStartHD > 0) {
+        ctx.fillStyle = 'rgba(148, 163, 184, 0.12)';
+        const startMark = Math.floor(cameraX / 110) * 110;
+        for (let rx = startMark; rx < cameraX + W; rx += 110) {
+          const sx = Math.round((rx - cameraX) * SCALE);
+          if (sx > -150 && sx < beachStartHD) {
+            ctx.fillRect(sx, HD_GROUND_Y + 34 * SCALE, Math.min(44 * SCALE, beachStartHD - sx), 2 * SCALE);
+          }
+        }
+      }
+    }
+
+    function drawDustHD() {
+      dustMotes.forEach(m => {
+        m.x += m.vx; m.y += m.vy;
+        if (m.x < 0) m.x = W;
+        if (m.y < 15) m.y = 225;
+        const a = 0.2 + 0.22 * Math.sin(tick * 0.03 + m.phase);
+        ctx.fillStyle = dawnProgress > 0.5
+          ? `rgba(254, 240, 138, ${a.toFixed(2)})`
+          : `rgba(186, 230, 253, ${(a * 0.7).toFixed(2)})`;
+        ctx.fillRect(Math.round(m.x * SCALE), Math.round(m.y * SCALE), m.size * SCALE, m.size * SCALE);
+      });
+    }
+
+    function lockCityExitAhead() {
+      if (cityEndX !== Infinity) return;
+      const startCycle = Math.max(0, Math.floor(cameraX / CITY_CYCLE_W));
+      for (let cyc = startCycle; cyc <= startCycle + 2; cyc++) {
+        for (const b of cityPattern) {
+          const edge = cyc * CITY_CYCLE_W + b.x + b.w;
+          if (edge >= cameraX + W) {
+            cityEndX = edge;
+            beachTargetCamX = cityEndX;
+            girlWorldX = beachTargetCamX + 435;
+            return;
+          }
+        }
+      }
+    }
+
+    function loop() {
+      tick++;
+      const item = story[currentLine];
+      const prevCam = cameraX;
+
+      if (item.phase === 'city') {
+        cameraX += WALK_SPEED;
+      } else {
+        // Bắt đầu khóa điểm cuối phố ngay từ Câu 7 (pre_exit) để sang Câu 8-9 là thấy biển & nữ chính luôn!
+        lockCityExitAhead();
+        const diff = beachTargetCamX - cameraX;
+        if (diff > 0.4) {
+          // Nếu bấm nhanh tới câu 9-10 thì tăng nhẹ tốc độ êm ái (max 1.9) cho kịp ra biển, không bị phóng vèo!
+          const maxSpd = (item.phase === 'beach' || item.phase === 'final') ? 1.9 : WALK_SPEED;
+          const step = Math.min(maxSpd, Math.max(0.28, diff * 0.025));
+          cameraX += step;
+          if (cameraX > beachTargetCamX) cameraX = beachTargetCamX;
+        }
+      }
+
+      const camDelta = cameraX - prevCam;
+      dawnProgress += (item.dawn - dawnProgress) * 0.012;
+
+      const arrivedBeach = (beachTargetCamX !== Infinity) && (beachTargetCamX - cameraX < 60);
+      const targetBoyX = (item.phase === 'final' && arrivedBeach)
+        ? 315
+        : ((item.phase === 'beach' && arrivedBeach) ? 245 : 170);
+
+      const prevBoyX = boyScreenX;
+      const boyDiff = targetBoyX - boyScreenX;
+      if (Math.abs(boyDiff) > 0.3) {
+        boyScreenX += Math.sign(boyDiff) * Math.min(1.1, Math.abs(boyDiff) * 0.028);
+      }
+      const boyDelta = boyScreenX - prevBoyX;
+
+      const moveSum = Math.abs(camDelta) + Math.abs(boyDelta);
+      const moving = moveSum > 0.14;
+      if (moving) walkDistance += moveSum * 0.048;
+
+      sctx.clearRect(0, 0, W, GROUND_Y);
+      drawSky(sctx);
+      drawParallaxAndTrain(sctx);
+      drawOcean(sctx);
+      drawCity(sctx);
+
+      ctx.clearRect(0, 0, HD_W, HD_H);
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(sceneCanvas, 0, 0, W, GROUND_Y, 0, 0, HD_W, HD_GROUND_Y);
+
+      drawWetReflections();
+
+      const boyHDX = boyScreenX * SCALE;
+      const boyFrame = moving ? Math.floor(walkDistance) % 4 : 3;
+
+      let girlVisibleNow = false;
+      let girlHDX = 0;
+      let girlPose = 0;
+      if (girlWorldX !== Infinity) {
+        const girlScreenX = girlWorldX - cameraX;
+        if (girlScreenX < W + 90 && girlScreenX > -90) {
+          girlVisibleNow = true;
+          girlHDX = girlScreenX * SCALE;
+          if (item.phase === 'final' && arrivedBeach && Math.abs(315 - boyScreenX) < 10) {
+            girlTurnDelay++;
+            if (girlTurnDelay > 22) girlPose = 1;
+          } else {
+            girlTurnDelay = 0;
+          }
+        }
+      }
+
+      if (girlVisibleNow && girlReady) {
+        drawCroppedCharacterHD(girlImg, GIRL_CROPS[girlPose], girlHDX, HD_GROUND_Y, 260, true);
+      }
+      if (boyReady) {
+        drawCroppedCharacterHD(boyImg, BOY_CROPS[boyFrame], boyHDX, HD_GROUND_Y, 274, true);
+      }
+
+      if (girlVisibleNow && girlReady) {
+        drawCroppedCharacterHD(girlImg, GIRL_CROPS[girlPose], girlHDX, HD_GROUND_Y, 260, false);
+      }
+      if (boyReady) {
+        drawCroppedCharacterHD(boyImg, BOY_CROPS[boyFrame], boyHDX, HD_GROUND_Y, 274, false);
+      }
+
+      if (item.bubble) {
+        drawBubbleHD(Math.round(boyHDX + 18), HD_GROUND_Y - 294, item.bubble);
+      }
+
+      drawDustHD();
+      requestAnimationFrame(loop);
+    }
+
+    const textEl = document.getElementById('dialogueText');
+    const timeLabel = document.getElementById('timeLabel');
+    const counterEl = document.getElementById('pageCounter');
+    const nextEl = document.getElementById('nextIndicator');
+    const stageEl = document.getElementById('stage');
+
+    function showLine(index) {
+      const item = story[index];
+      if (index === 0) {
+        cameraX = 0;
+        dawnProgress = 0;
+        boyScreenX = 170;
+        walkDistance = 0;
+        girlTurnDelay = 0;
+        cityEndX = Infinity;
+        beachTargetCamX = Infinity;
+        girlWorldX = Infinity;
+      }
+
+      timeLabel.textContent = item.timeText;
+      counterEl.textContent = `${index + 1} / ${story.length}`;
+
+      textEl.textContent = '';
+      charIndex = 0;
+      isTyping = true;
+      clearInterval(typeTimer);
+
+      typeTimer = setInterval(() => {
+        if (charIndex < item.text.length) {
+          textEl.textContent += item.text.charAt(charIndex);
+          charIndex++;
+        } else {
+          clearInterval(typeTimer);
+          isTyping = false;
+        }
+      }, 26);
+
+      nextEl.textContent = index === story.length - 1
+        ? "Hết rồi (Click hoặc Space để xem lại)"
+        : "Click hoặc bấm Space để tiếp tục ▼";
+    }
+
+    function advanceStory() {
+      if (isTyping) {
+        clearInterval(typeTimer);
+        textEl.textContent = story[currentLine].text;
+        isTyping = false;
+      } else {
+        currentLine = (currentLine + 1) % story.length;
+        showLine(currentLine);
+      }
+    }
+
+    stageEl.addEventListener('click', advanceStory);
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'Space' || e.code === 'ArrowRight' || e.code === 'Enter') {
+        e.preventDefault();
+        advanceStory();
+      }
+    });
+
+    showLine(0);
+    loop();
+  </script>
+</body>
+</html>
